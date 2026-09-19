@@ -9,6 +9,7 @@ use Symfony\Component\Mailer\Transport\AbstractTransport;
 use Symfony\Component\Mime\Address;
 use Symfony\Component\Mime\Email;
 use Symfony\Component\Mime\MessageConverter;
+use Symfony\Component\Mime\Part\DataPart;
 
 class FlySendTransport extends AbstractTransport
 {
@@ -128,10 +129,11 @@ class FlySendTransport extends AbstractTransport
      * one the image cannot be matched to the markup that asks for it, and the
      * recipient is left with a broken image.
      *
-     * The id is the part's own filename, because that is what Symfony wrote
-     * into the HTML: Illuminate\Mail\Message::embedData() returns "cid:$name",
-     * and the @symfony ids Symfony would otherwise mint are only assigned while
-     * it assembles a MIME body, which this transport never asks it to do.
+     * The id has to be the one the markup already names. A part embedded
+     * through Illuminate\Mail\Message::embedData() carries its own, because
+     * that method mints one and returns it as the "cid:" the HTML is written
+     * with. A part embedded straight through Symfony has none, and such HTML
+     * refers to it by name instead, so the filename stands in.
      */
     protected function getAttachments(Email $email): array
     {
@@ -147,11 +149,19 @@ class FlySendTransport extends AbstractTransport
                 'content' => base64_encode($attachment->getBody()),
                 'content_type' => $headers->get('Content-Type')->getBody(),
                 'content_disposition' => $isInline ? 'INLINE' : 'ATTACHMENT',
-                'content_id' => $isInline ? $filename : null,
+                'content_id' => $isInline ? $this->contentId($attachment, $filename) : null,
             ], fn ($value) => $value !== null);
         }
 
         return $attachments;
+    }
+
+    /**
+     * The id an inline part answers to in the HTML.
+     */
+    protected function contentId(DataPart $attachment, ?string $filename): ?string
+    {
+        return $attachment->hasContentId() ? $attachment->getContentId() : $filename;
     }
 
     public function __toString(): string

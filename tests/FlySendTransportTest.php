@@ -5,6 +5,7 @@ namespace FlySend\Laravel\Tests;
 use FlySend\Laravel\FlySendApiClient;
 use FlySend\Laravel\FlySendException;
 use FlySend\Laravel\FlySendTransport;
+use Illuminate\Mail\Message;
 use Mockery;
 use Orchestra\Testbench\TestCase;
 use Symfony\Component\Mailer\Exception\TransportException;
@@ -163,6 +164,53 @@ class FlySendTransportTest extends TestCase
         $this->assertEquals('text/plain', $capturedPayload['attachments'][0]['content_type']);
         $this->assertEquals('ATTACHMENT', $capturedPayload['attachments'][0]['content_disposition']);
         $this->assertArrayNotHasKey('content_id', $capturedPayload['attachments'][0]);
+    }
+
+    public function test_sends_an_image_embedded_by_laravel_under_the_id_the_html_names(): void
+    {
+        $capturedPayload = null;
+
+        $client = Mockery::mock(FlySendApiClient::class);
+        $client->shouldReceive('sendEmail')
+            ->once()
+            ->withArgs(function (array $payload) use (&$capturedPayload) {
+                $capturedPayload = $payload;
+
+                return true;
+            })
+            ->andReturn([
+                'success' => true,
+                'data' => ['id' => 'test-email-id'],
+            ]);
+
+        $transport = new FlySendTransport($client);
+
+        $email = (new Email)
+            ->from(new Address('sender@example.com'))
+            ->to(new Address('recipient@example.com'))
+            ->subject('Test');
+
+        // What Illuminate\Mail\Message::embedData() does: the part is given a
+        // content id of Symfony's own making, and the HTML is written with the
+        // "cid:" it hands back. The filename is never what the markup names.
+        $message = new Message($email);
+        $src = $message->embedData('png content', 'chart-1.png', 'image/png');
+        $email->html("<img src=\"{$src}\">");
+
+        $transport->send($email);
+
+        $attachment = $capturedPayload['attachments'][0];
+
+        $this->assertEquals('INLINE', $attachment['content_disposition']);
+        $this->assertStringEndsWith('@symfony', $attachment['content_id']);
+        $this->assertNotEquals('chart-1.png', $attachment['content_id']);
+
+        // The id sent has to be the id the markup asks for, or the image is
+        // never matched to the <img> and the recipient sees it broken.
+        $this->assertStringContainsString(
+            'cid:'.$attachment['content_id'],
+            $capturedPayload['html'],
+        );
     }
 
     public function test_sends_embedded_image_with_a_content_id_matching_the_html(): void
