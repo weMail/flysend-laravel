@@ -121,6 +121,17 @@ class FlySendTransport extends AbstractTransport
 
     /**
      * Convert Symfony email attachments to FlySend API format.
+     *
+     * Embedded images arrive here alongside ordinary attachments and are told
+     * apart by their inline disposition. An inline part is sent with a content
+     * id so the API can bind it back to the cid: reference in the HTML. Without
+     * one the image cannot be matched to the markup that asks for it, and the
+     * recipient is left with a broken image.
+     *
+     * The id is the part's own filename, because that is what Symfony wrote
+     * into the HTML: Illuminate\Mail\Message::embedData() returns "cid:$name",
+     * and the @symfony ids Symfony would otherwise mint are only assigned while
+     * it assembles a MIME body, which this transport never asks it to do.
      */
     protected function getAttachments(Email $email): array
     {
@@ -129,12 +140,15 @@ class FlySendTransport extends AbstractTransport
         foreach ($email->getAttachments() as $attachment) {
             $headers = $attachment->getPreparedHeaders();
             $filename = $headers->getHeaderParameter('Content-Disposition', 'filename');
+            $isInline = $headers->getHeaderBody('Content-Disposition') === 'inline';
 
-            $attachments[] = [
+            $attachments[] = array_filter([
                 'filename' => $filename,
                 'content' => base64_encode($attachment->getBody()),
-                'mime_type' => $headers->get('Content-Type')->getBody(),
-            ];
+                'content_type' => $headers->get('Content-Type')->getBody(),
+                'content_disposition' => $isInline ? 'INLINE' : 'ATTACHMENT',
+                'content_id' => $isInline ? $filename : null,
+            ], fn ($value) => $value !== null);
         }
 
         return $attachments;

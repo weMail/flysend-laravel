@@ -160,6 +160,91 @@ class FlySendTransportTest extends TestCase
         $this->assertCount(1, $capturedPayload['attachments']);
         $this->assertEquals('test.txt', $capturedPayload['attachments'][0]['filename']);
         $this->assertEquals(base64_encode('file content'), $capturedPayload['attachments'][0]['content']);
+        $this->assertEquals('text/plain', $capturedPayload['attachments'][0]['content_type']);
+        $this->assertEquals('ATTACHMENT', $capturedPayload['attachments'][0]['content_disposition']);
+        $this->assertArrayNotHasKey('content_id', $capturedPayload['attachments'][0]);
+    }
+
+    public function test_sends_embedded_image_with_a_content_id_matching_the_html(): void
+    {
+        $capturedPayload = null;
+
+        $client = Mockery::mock(FlySendApiClient::class);
+        $client->shouldReceive('sendEmail')
+            ->once()
+            ->withArgs(function (array $payload) use (&$capturedPayload) {
+                $capturedPayload = $payload;
+
+                return true;
+            })
+            ->andReturn([
+                'success' => true,
+                'data' => ['id' => 'test-email-id'],
+            ]);
+
+        $transport = new FlySendTransport($client);
+
+        $email = (new Email)
+            ->from(new Address('sender@example.com'))
+            ->to(new Address('recipient@example.com'))
+            ->subject('Test')
+            ->html('<img src="cid:chart-1.png">');
+
+        $email->embed('png content', 'chart-1.png', 'image/png');
+
+        $transport->send($email);
+
+        $attachment = $capturedPayload['attachments'][0];
+
+        $this->assertEquals('INLINE', $attachment['content_disposition']);
+        $this->assertEquals('image/png', $attachment['content_type']);
+
+        // What the HTML asks for has to be what the image answers to, or the
+        // API has no way to pair them and the recipient sees a broken image.
+        $this->assertEquals('chart-1.png', $attachment['content_id']);
+        $this->assertStringContainsString(
+            'cid:'.$attachment['content_id'],
+            $capturedPayload['html'],
+        );
+    }
+
+    public function test_tells_embedded_images_apart_from_ordinary_attachments(): void
+    {
+        $capturedPayload = null;
+
+        $client = Mockery::mock(FlySendApiClient::class);
+        $client->shouldReceive('sendEmail')
+            ->once()
+            ->withArgs(function (array $payload) use (&$capturedPayload) {
+                $capturedPayload = $payload;
+
+                return true;
+            })
+            ->andReturn([
+                'success' => true,
+                'data' => ['id' => 'test-email-id'],
+            ]);
+
+        $transport = new FlySendTransport($client);
+
+        $email = (new Email)
+            ->from(new Address('sender@example.com'))
+            ->to(new Address('recipient@example.com'))
+            ->subject('Test')
+            ->html('<img src="cid:chart-1.png">')
+            ->attach('report', 'report.pdf', 'application/pdf');
+
+        $email->embed('png content', 'chart-1.png', 'image/png');
+
+        $transport->send($email);
+
+        $byFilename = collect($capturedPayload['attachments'])->keyBy('filename');
+
+        $this->assertEquals('INLINE', $byFilename['chart-1.png']['content_disposition']);
+        $this->assertEquals('chart-1.png', $byFilename['chart-1.png']['content_id']);
+
+        $this->assertEquals('ATTACHMENT', $byFilename['report.pdf']['content_disposition']);
+        $this->assertArrayNotHasKey('content_id', $byFilename['report.pdf']);
     }
 
     public function test_sends_email_with_tags(): void
