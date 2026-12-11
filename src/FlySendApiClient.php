@@ -3,6 +3,7 @@
 namespace FlySend\Laravel;
 
 use GuzzleHttp\Client;
+use GuzzleHttp\Exception\GuzzleException;
 use GuzzleHttp\Exception\RequestException;
 
 class FlySendApiClient
@@ -12,8 +13,9 @@ class FlySendApiClient
     public function __construct(
         protected string $apiKey,
         protected string $endpoint = 'https://api.flysend.co',
+        ?Client $http = null,
     ) {
-        $this->http = new Client([
+        $this->http = $http ?? new Client([
             'base_uri' => rtrim($this->endpoint, '/'),
             'timeout' => 30,
         ]);
@@ -25,7 +27,8 @@ class FlySendApiClient
      * @param  array  $payload
      * @return array
      *
-     * @throws FlySendException
+     * @throws FlySendException when the API answers with an error status
+     *                           or cannot be reached.
      */
     public function sendEmail(array $payload): array
     {
@@ -49,6 +52,8 @@ class FlySendApiClient
             }
 
             throw new FlySendException($message, $e->getCode(), $e);
+        } catch (GuzzleException $e) {
+            throw new FlySendException('FlySend API request failed', $e->getCode(), $e);
         }
     }
 }
