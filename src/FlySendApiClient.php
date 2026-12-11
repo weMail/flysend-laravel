@@ -3,8 +3,8 @@
 namespace FlySend\Laravel;
 
 use GuzzleHttp\Client;
+use GuzzleHttp\Exception\BadResponseException;
 use GuzzleHttp\Exception\GuzzleException;
-use GuzzleHttp\Exception\RequestException;
 
 class FlySendApiClient
 {
@@ -43,15 +43,11 @@ class FlySendApiClient
             ]);
 
             return json_decode($response->getBody()->getContents(), true);
-        } catch (RequestException $e) {
-            $message = 'FlySend API request failed';
+        } catch (BadResponseException $e) {
+            $body = json_decode((string) $e->getResponse()->getBody(), true);
+            $message = is_array($body) ? ($body['message'] ?? $body['error'] ?? null) : null;
 
-            if ($e->hasResponse()) {
-                $body = json_decode($e->getResponse()->getBody()->getContents(), true);
-                $message = $body['message'] ?? $body['error'] ?? $message;
-            }
-
-            throw new FlySendException($message, $e->getCode(), $e);
+            throw new FlySendException($message ?? 'FlySend API request failed', $e->getCode(), $e);
         } catch (GuzzleException $e) {
             throw new FlySendException('FlySend API request failed', $e->getCode(), $e);
         }
